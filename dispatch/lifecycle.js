@@ -1,10 +1,22 @@
 import { code, ensure, shape } from '../core/input.js';
-import { requireZone } from '../core/roles.js';
+import { requireWorkZone, requireZone } from '../core/roles.js';
 import { event } from '../assurance/journal.js';
 import { getStation } from '../terminal/profiles.js';
 import { order } from './orders.js';
 import { reservation, transition } from './reservations.js';
 import { currentPermit, getPermit } from './permit.js';
+import { checkPresence } from './site-confirmation.js';
+
+function recordAttendance(store,person,at,row,present) {
+  if (!present) return;
+  if (store.get('SELECT 1 FROM terminal_attendances WHERE reservation=?',row.id)) return;
+  const p=checkPresence(store.identity.public,present);
+  store.change(`INSERT INTO terminal_attendances(reservation,station,work,operator,boot,counter,profile,
+    profile_revision,created_at,retired_at,retired_counter,proof) VALUES(?,?,?,?,?,?,?,?,?,NULL,NULL,?)`,
+  row.id,row.station,row.order_id,person.id,p.boot,p.counter,p.profile,p.revision,at,JSON.stringify(present));
+  event(store,person,at,'site-attendance',row.id,{station:row.station,work:row.order_id,
+    boot:p.boot,counter:p.counter});
+}
 
 export function revokeOne(store,person,at,row,why) {
   if (row.state==='held') {
@@ -23,7 +35,7 @@ export function revokeOne(store,person,at,row,why) {
 export function closeOrder(store,person,at,input) {
   shape(input,['order']);
   const work=order(store,input.order);
-  requireZone(person,work.zone);
+  requireWorkZone(person,work.zone);
   ensure(work.closed_at===null,'STATE','工单已经关闭');
   const active=store.get("SELECT * FROM reservations WHERE order_id=? AND state<>'released'",work.id);
   const result=active?revokeOne(store,person,at,active,'order-closed'):null;
@@ -65,15 +77,23 @@ export function runAtTerminal(store,person,at,terminal,input) {
   const earlier=terminal.result(row.id);
   if (input.action==='recover') {
     ensure(earlier,'MISSING','终端尚无可恢复回执');
-    return earlier;
+    return earlier.result;
   }
-  if (earlier) return earlier;
+  if (earlier) {
+    const work=order(store,row.order_id);
+    if (work.risk==='high'&&earlier.presence&&!store.get(
+      'SELECT 1 FROM terminal_attendances WHERE reservation=?',row.id)) {
+      recordAttendance(store,person,at,row,earlier.presence);
+    }
+    return earlier.result;
+  }
   if (input.action==='confirm-unused') {
     const permit=getPermit(store,row.id);
     const signed=JSON.parse(permit.signed);
     ensure(permit.revoked_at!==null||at>=signed.payload.expires,'STATE','有效许可不能提前声明未用');
-    return terminal.process(signed,at,{unused:true});
+    return terminal.process(signed,at,person.id,{unused:true});
   }
-  const {signed}=currentPermit(store,row.id,at);
-  return terminal.process(signed,at);
+  const {signed,presence}=currentPermit(store,row.id,at);
+  recordAttendance(store,person,at,row,presence);
+  return terminal.process(signed,at,person.id,{presence});
 }

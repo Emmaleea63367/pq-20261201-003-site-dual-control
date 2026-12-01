@@ -17,8 +17,10 @@
 
 1. 使用 `init-desk` 建调度台，用 `desk add-operator` 分配经办职责。安全管理员通过 `desk install-profile` 登记配置，终端分别通过 `init-terminal` 初始化。
 2. 将终端公钥、所属库区、配置及容量登记在调度台。终端用 `observe-terminal` 生成带签名观测，调度台用 `desk observe-station` 或 `desk import-observations` 接收。取证不合格或终端隔离时无法获得新的执行许可。
-3. 开单人使用 `desk open-order`，独立组织通过 `desk confirm-order` 复核。调度员依据 `desk allocate` 预约和签发，再通过 `run-terminal` 办理。终端为每次许可保留已经实际产生的结果，可在回执丢失后取回。
-4. 将回执交给 `desk record-receipt`，独立人员使用 `desk reconcile-receipt` 确认实际已办或确实未用。预约一旦下发，即使许可到期或终端被隔离，也要在回执查清之前保留占用。
-5. 可独立校验终端凭单、完结证明和签名审计分段。分段核查应从已知起点和此前摘要接续。审定中的预约还可用 `desk explain-reconciliation` 查询许可、观测、回执和复核状态。
+3. 开单人使用 `desk open-order`（`risk` 可为 `standard` 或 `high`），独立组织通过 `desk confirm-order` 复核。调度员依据 `desk allocate` 预约和签发，再通过 `run-terminal` 办理。终端为每次许可保留已经实际产生的结果，可在回执丢失后取回。
+4. 高风险工单须两名现场人员对同一次办理、同一终端和当前有效现场安排各自确认：开单组织的人员做「值守确认」（`duty: custody`），本站区另一名独立组织的检查人员做「同意」（`duty: consent`），分别用 `desk prepare-site` 查看还缺谁、用 `desk confirm-site` 提交。两人齐全前 `desk issue-permit` 拒绝下发；办公室里已经复核工单不等于现场两人都到场。现场查询只返回本次办理、本站和当前安排所需的编号、职责和有效期。
+5. 有人调班离场时，其尚未使用的确认立即失效，可由合格替补重新确认后继续准备。执行时终端把本次值守人与同意人连同许可写入本地办理记录；另换他人执行会被拒绝。
+6. 将回执交给 `desk record-receipt`，独立人员使用 `desk reconcile-receipt` 确认实际已办或确实未用。高风险凭单只有在能凭执行时的现场证据证实两名独立人员时才可追认；无法证实的回执保持待核，普通许可和已办历史照各自规则处理。预约一旦下发，即使许可到期或终端被隔离，也要在回执查清之前保留占用。
+7. 可独立校验终端凭单、现场双人证明、完结证明和签名审计分段。`terminal-presence` 从终端取本次办理的现场证明，`verify-site-presence` 单独核验该证明；`verify-completion` 对高风险结果同时核验执行时现场证据，不按今天的值班表替换原经办。分段核查应从已知起点和此前摘要接续。审定中的预约还可用 `desk explain-reconciliation` 查询许可、观测、回执、现场证据和复核状态。
 
 `core/` 管理 SQLite、经办身份和签名契约。`terminal/` 管理配置、终端观测及模拟设备。`dispatch/` 负责工单、预约、许可及回执。`assurance/` 处理隔离、独立审验和证据追溯。`app/` 提供入口和业务演练。

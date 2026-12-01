@@ -9,6 +9,7 @@ import { readInput } from './files.js';
 import { checksum } from '../core/proof.js';
 import { verifyCompletion } from '../assurance/transfer-proof.js';
 import { verifySlice } from '../assurance/audit-slice.js';
+import { verifySitePresence } from '../dispatch/terminal-document.js';
 
 const scenario=readInput(fileURLToPath(new URL('../fixtures/desk.json',import.meta.url)));
 const root=mkdtempSync(join(tmpdir(),'reserve-demo-'));
@@ -79,6 +80,34 @@ function auditProof(identity) {
   return observed;
 }
 
+function highRiskExercise(identity) {
+  run('dispatch','open-order',{id:'high-request',zone:scenario.zone,product:'diesel-demo',quantity:4,
+    purpose:'exercise',due:100,risk:'high'});
+  run('inspect','confirm-order',{order:'high-request'});
+  reserve('on-high','high-request','reserve');
+  run('dispatch','confirm-site',{reservation:'on-high',duty:'custody'});
+  assert.equal(run('dispatch','prepare-site',{reservation:'on-high'}).ready,false);
+  assert.throws(()=>run('dispatch','issue-permit',{reservation:'on-high'}),{code:'DENIED'});
+  run('inspect','confirm-site',{reservation:'on-high',duty:'consent'});
+  assert.equal(run('dispatch','prepare-site',{reservation:'on-high'}).ready,true);
+  run('dispatch','issue-permit',{reservation:'on-high'});
+  at=16;
+  const result=operate('reserve','on-high','produce');
+  assert.equal(result.document.quantity,4);
+  run('inspect','record-receipt',result.receipt);
+  run('inspect','reconcile-receipt',{reservation:'on-high',decision:'recognize-produced'});
+  const presence=terminals.get('reserve').presence({reservation:'on-high'});
+  const verified=verifySitePresence({deskKey:identity.public,presence});
+  assert.equal(verified.custody.operator,'dispatch');
+  assert.equal(verified.consent.operator,'inspect');
+  assert.equal(run('dispatch','explain-reconciliation',{order:'high-request'}).outcomes[0].site.independent,true);
+  const completion=run('audit','export-completion',{reservation:'on-high'});
+  const proof=verifyCompletion({signed:completion,deskKey:identity.public,
+    stationKey:terminals.get('reserve').identity.public,station:'reserve'});
+  assert.equal(proof.presence.consent,'inspect');
+  return {reservation:'on-high',presence:verified,document:result.document?checksum(result.document):null};
+}
+
 try {
   const identity=setup();
   request('reserve-request');
@@ -110,9 +139,13 @@ try {
     desk:identity.name,station:'reserve'});
   assert.equal(proof.state,'completed');
   assert.equal(run('dispatch','explain-reconciliation',{order:'reserve-request'}).outcomes.length,2);
+  at=15;
+  const highRisk=highRiskExercise(identity);
   const observed=auditProof(identity);
   console.log(JSON.stringify({
-    status:'验收通过',first:'unused-verified',backup:proof.station,document:proof.document,auditEntries:observed,
+    status:'验收通过',first:'unused-verified',backup:proof.station,document:proof.document,
+    highRisk:{reservation:highRisk.reservation,presence:highRisk.presence.consent,document:highRisk.document},
+    auditEntries:observed,
   },null,2));
 } finally {
   for (const terminal of terminals.values()) terminal.close();

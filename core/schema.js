@@ -83,6 +83,7 @@ CREATE TABLE orders (
   product TEXT NOT NULL,
   quantity INTEGER NOT NULL CHECK(quantity>0),
   purpose TEXT NOT NULL,
+  risk TEXT NOT NULL DEFAULT 'standard' CHECK(risk IN ('standard','high')),
   due INTEGER NOT NULL,
   opened_at INTEGER NOT NULL,
   opened_by TEXT NOT NULL REFERENCES operators(id),
@@ -121,11 +122,53 @@ CREATE TABLE permits (
   revocation_reason TEXT
 ) STRICT;
 
+CREATE TABLE site_confirmations (
+  id TEXT PRIMARY KEY,
+  reservation TEXT NOT NULL REFERENCES reservations(id),
+  work TEXT NOT NULL,
+  station TEXT NOT NULL REFERENCES stations(id),
+  guard TEXT NOT NULL,
+  boot TEXT NOT NULL,
+  counter INTEGER NOT NULL,
+  profile TEXT NOT NULL,
+  profile_revision INTEGER NOT NULL,
+  duty TEXT NOT NULL CHECK(duty IN ('custody','consent')),
+  operator TEXT NOT NULL REFERENCES operators(id),
+  operation TEXT NOT NULL,
+  window_start INTEGER NOT NULL,
+  window_end INTEGER NOT NULL,
+  confirmed_at INTEGER NOT NULL,
+  released_at INTEGER,
+  signed TEXT NOT NULL,
+  FOREIGN KEY(station,counter) REFERENCES observations(station,counter)
+) STRICT;
+CREATE UNIQUE INDEX confirmation_lineage ON site_confirmations(reservation,operator,work,station,guard,duty);
+CREATE INDEX confirmation_station ON site_confirmations(station,duty,released_at);
+CREATE INDEX confirmation_work ON site_confirmations(work,station);
+
+CREATE TABLE terminal_attendances (
+  reservation TEXT PRIMARY KEY REFERENCES reservations(id),
+  station TEXT NOT NULL,
+  work TEXT NOT NULL,
+  operator TEXT NOT NULL REFERENCES operators(id),
+  boot TEXT NOT NULL,
+  counter INTEGER NOT NULL,
+  profile TEXT NOT NULL,
+  profile_revision INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  retired_at INTEGER,
+  retired_counter INTEGER,
+  proof TEXT NOT NULL
+) STRICT;
+CREATE INDEX attendance_station ON terminal_attendances(station,retired_at);
+CREATE INDEX attendance_work ON terminal_attendances(work,station);
+
 CREATE TABLE receipts (
   reservation TEXT PRIMARY KEY REFERENCES reservations(id),
   station TEXT NOT NULL,
   station_counter INTEGER NOT NULL,
   outcome TEXT NOT NULL CHECK(outcome IN ('produced','unused')),
+  operator TEXT NOT NULL,
   digest TEXT NOT NULL,
   signed TEXT NOT NULL,
   occurred_at INTEGER NOT NULL,

@@ -1,7 +1,8 @@
 import { choice,code,digest,ensure,integer,shape } from '../core/input.js';
-import { checksum } from '../core/proof.js';
+import { checkStamp,checksum } from '../core/proof.js';
 import { checkPermit } from './permit.js';
 import { verifyReceipt } from './receipts.js';
+import { checkPresence,confirmationDomain } from './site-confirmation.js';
 
 export function documentFor(permit,at) {
   return {
@@ -48,6 +49,26 @@ export function verifyTerminalArtifact(input) {
     ensure(hash===digest(input.expectedDocument,'预期凭单摘要'),'INTEGRITY','凭单不是已登记结果');
   }
   return {reservation:permit.reservation,outcome:'produced',document:hash};
+}
+
+export function verifySitePresence(input) {
+  shape(input,['deskKey','presence']);
+  const presence=checkPresence(input.deskKey,input.presence);
+  const {custody,consent}=presence.parties;
+  const party=duty=>checkStamp(confirmationDomain,input.presence.payload.parties[duty],input.deskKey);
+  const first=party('custody');
+  const second=party('consent');
+  ensure(first.operator!==second.operator&&first.duty==='custody'&&second.duty==='consent'&&
+    second.role==='inspector','INTEGRITY','现场双人证明未覆盖两名独立人员');
+  ensure(first.reservation===presence.reservation&&second.reservation===presence.reservation&&
+    first.work===presence.work&&second.work===presence.work&&first.station===presence.station&&
+    second.station===presence.station,'INTEGRITY','现场证明与办理不符');
+  return {
+    reservation:presence.reservation,work:presence.work,station:presence.station,permit:presence.permit,
+    issued:presence.issued,expires:presence.expires,
+    custody:{id:first.id,operator:first.operator,role:first.role,organization:first.organization},
+    consent:{id:second.id,operator:second.operator,role:second.role,organization:second.organization},
+  };
 }
 
 export function inspectTransferredResults(input) {

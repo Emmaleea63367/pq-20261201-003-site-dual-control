@@ -7,7 +7,7 @@ import { installProfile } from '../terminal/profiles.js';
 import { enrollStation,registerObservation } from '../terminal/evidence.js';
 import { openOrder,confirmOrder } from '../dispatch/orders.js';
 import { allocationOptions,reserve,cancelHeld } from '../dispatch/reservations.js';
-import { issuePermit } from '../dispatch/permit.js';
+import { auditPresence, issuePermit } from '../dispatch/permit.js';
 import { recordReceipt,reconcileReceipt } from '../dispatch/receipts.js';
 import { closeOrder,runAtTerminal,sweep } from '../dispatch/lifecycle.js';
 import { clearIsolation,isolate,refreshAfterObservation,refreshAfterProfile,retireStation } from '../assurance/isolation.js';
@@ -17,6 +17,7 @@ import { importInfo,importObservations,importPage } from '../terminal/imports.js
 import { stationAssignments,workQueue,zoneCapacity } from '../dispatch/queue.js';
 import { observationHistory,compareObservation,profileHistory } from '../terminal/diagnostics.js';
 import { explainReconciliation,zoneAssurance } from '../dispatch/review-summary.js';
+import { confirmSite,prepareSite } from '../dispatch/site-confirmation.js';
 import { exportCompletion } from '../assurance/transfer-proof.js';
 
 import { exportSlice } from '../assurance/audit-slice.js';
@@ -68,6 +69,9 @@ const cmds=Object.freeze(Object.assign(Object.create(null),{
   'export-permit':inquire(regional,exportValidDispatch),
   'export-audit-slice':inquire(['auditor'],exportSlice),
   'reserve':mutate(['dispatcher'],reserve),
+  'prepare-site':inquire(regional,prepareSite),
+  'confirm-site':mutate(regional,confirmSite),
+  'audit-site-presence':inquire(regional,auditPresence),
   'cancel-held':mutate(['dispatcher'],cancelHeld),
   'issue-permit':mutate(['dispatcher'],issuePermit),
   'record-receipt':mutate(regional,recordReceipt),

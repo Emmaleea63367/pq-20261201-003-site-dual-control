@@ -4,7 +4,9 @@ import { requireZone } from '../core/roles.js';
 import { getStation } from '../terminal/profiles.js';
 import { reservation } from '../dispatch/reservations.js';
 import { checkPermit, getPermit } from '../dispatch/permit.js';
+import { order } from '../dispatch/orders.js';
 import { verifyReceipt } from '../dispatch/receipts.js';
+import { checkPresence } from '../dispatch/site-confirmation.js';
 
 const proofDomain='reserve-desk/closed-assignment/v1';
 
@@ -18,19 +20,28 @@ export function exportCompletion(store,actor,at,input) {
   const permit=getPermit(store,row.id);
   const source=required(store.get('SELECT digest FROM observations WHERE station=? AND counter=?',
     station.id,row.counter),'许可来源观测');
+  const work=order(store,row.order_id);
+  let execution=null;
+  if (work.risk==='high') {
+    const saved=store.get('SELECT proof FROM terminal_attendances WHERE reservation=?',row.id);
+    ensure(saved,'STATE','高风险办理缺少执行时现场证明');
+    execution=JSON.parse(saved.proof);
+    checkPresence(store.identity.public,execution);
+  }
   const payload={
-    version:1,desk:store.identity.name,station:station.id,reservation:row.id,work:row.order_id,zone:station.zone,
-    state:row.state,exportedAt:at,reviewedAt:handled.reviewed_at,review:handled.review_reason,
+    version:2,desk:store.identity.name,station:station.id,reservation:row.id,work:row.order_id,zone:station.zone,
+    risk:work.risk,state:row.state,exportedAt:at,reviewedAt:handled.reviewed_at,review:handled.review_reason,
     evidence:source.digest,permit:JSON.parse(permit.signed),receipt:JSON.parse(handled.signed),
+    presence:execution,
   };
   verifyCompletionContents(payload,store.identity.public,station.public);
   return stamp(proofDomain,payload,store.keys.signing);
 }
 
 function verifyCompletionContents(p,deskKey,stationKey) {
-  shape(p,['version','desk','station','reservation','zone','work','state','exportedAt','reviewedAt','review',
-    'evidence','permit','receipt']);
-  ensure(p.version===1,'FORMAT','完结凭证版本不支持');
+  shape(p,['version','desk','station','reservation','zone','work','risk','state','exportedAt','reviewedAt','review',
+    'evidence','permit','receipt','presence']);
+  ensure([1,2].includes(p.version),'FORMAT','完结凭证版本不支持');
   for (const field of ['desk','station','reservation','zone','work']) code(p[field],field);
   integer(p.reviewedAt,'复核结束');
   integer(p.exportedAt,'导出时间',p.reviewedAt);
@@ -48,9 +59,31 @@ function verifyCompletionContents(p,deskKey,stationKey) {
   } else {
     ensure(p.state==='released'&&p.review==='release-unused','INTEGRITY','未用许可的完结状态不符');
   }
+  if (permit.risk==='high') {
+    ensure(p.presence,'INTEGRITY','高风险凭证缺少执行时现场双人证明');
+    const presence=checkPresence(deskKey,p.presence);
+    ensure(presence.reservation===p.reservation&&presence.work===p.work&&presence.station===p.station&&
+      presence.permit===checksum(p.permit),'INTEGRITY','现场证明与本次办理不符');
+    const custody=presence.parties.custody.payload;
+    const consent=presence.parties.consent.payload;
+    ensure(custody.operator!==consent.operator&&custody.duty==='custody'&&consent.duty==='consent',
+      'INTEGRITY','现场证明不是两名独立人员');
+    ensure(presence.issued<=receipt.occurredAt&&receipt.occurredAt<presence.expires,
+      'INTEGRITY','现场证明未覆盖执行时点');
+    if (receipt.outcome==='produced') {
+      ensure(custody.operator===receipt.operator,'INTEGRITY','执行经办不是现场值守确认人');
+    }
+  } else {
+    ensure(p.presence===null,'INTEGRITY','普通许可不应包含现场双人证明');
+  }
   return {
-    reservation:p.reservation,work:p.work,station:p.station,zone:p.zone,state:p.state,
+    reservation:p.reservation,work:p.work,station:p.station,zone:p.zone,state:p.state,risk:p.risk,
     occurredAt:receipt.occurredAt,reviewedAt:p.reviewedAt,document:receipt.document,
+    presence:p.presence?{
+      issued:p.presence.payload.issued,expires:p.presence.payload.expires,
+      custody:p.presence.payload.parties.custody.payload.operator,
+      consent:p.presence.payload.parties.consent.payload.operator,
+    }:null,
   };
 }
 

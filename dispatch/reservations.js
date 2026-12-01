@@ -2,7 +2,7 @@ import { code, ensure, integer, required, shape } from '../core/input.js';
 import { requireZone } from '../core/roles.js';
 import { event } from '../assurance/journal.js';
 import { getStation, publicTrust, stationTrust } from '../terminal/profiles.js';
-import { availableOrder } from './orders.js';
+import { reviewedOrder } from './orders.js';
 
 export const activeStates=['held','dispatched','observed','review','completed'];
 
@@ -34,7 +34,7 @@ export function expireHeld(store,person,at,filter,args) {
 
 export function allocationOptions(store,person,at,input) {
   shape(input,['order']);
-  const work=availableOrder(store,input.order,at);
+  const work=reviewedOrder(store,input.order,at);
   requireZone(person,work.zone);
   const rows=store.all('SELECT * FROM stations WHERE zone=? ORDER BY id',work.zone);
   return rows.map(station=>{
@@ -47,7 +47,7 @@ export function allocationOptions(store,person,at,input) {
 export function reserve(store,person,at,input) {
   shape(input,['id','order','station','expires']);
   const id=code(input.id,'预约');
-  const work=availableOrder(store,input.order,at);
+  const work=reviewedOrder(store,input.order,at);
   const station=getStation(store,input.station);
   requireZone(person,work.zone);
   ensure(station.zone===work.zone,'DENIED','站点与工单不在同一区域');

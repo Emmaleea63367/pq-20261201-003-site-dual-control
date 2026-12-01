@@ -2,31 +2,44 @@ import { choice, code, ensure, integer, required, shape } from '../core/input.js
 import { actor,requireZone } from '../core/roles.js';
 import { event } from '../assurance/journal.js';
 
+export const orderRisks=['standard','high'];
+
 export function order(store,id) {
   return required(store.get('SELECT * FROM orders WHERE id=?',code(id,'工单')),'工单');
 }
 
-export function availableOrder(store,id,at) {
+export function orderZone(store,id) {
+  return order(store,id).zone;
+}
+
+function openContext(store,id,at) {
   const value=order(store,id);
-  ensure(value.closed_at===null&&value.confirmed_at!==null&&at<value.due,'STATE','工单未确认、已关闭或已到期');
+  ensure(value.closed_at===null&&at<value.due,'STATE','工单已关闭或已到期');
+  return value;
+}
+
+export function reviewedOrder(store,id,at) {
+  const value=openContext(store,id,at);
+  ensure(value.confirmed_at!==null,'STATE','工单未确认、已关闭或已到期');
   const confirm=actor(store,value.confirmed_by,['inspector']);
   requireZone(confirm,value.zone);
   return value;
 }
 
 export function openOrder(store,person,at,input) {
-  shape(input,['id','zone','product','quantity','purpose','due']);
+  shape(input,['id','zone','product','quantity','purpose','due'],['risk']);
   const id=code(input.id,'工单');
   const zone=code(input.zone,'库区');
   requireZone(person,zone);
   const product=choice(input.product,['diesel-demo','gasoline-demo','blend-demo'],'模拟品类');
   const purpose=choice(input.purpose,['regular','reserve','exercise'],'业务用途');
+  const risk=choice(input.risk??'standard',orderRisks,'风险等级');
   const quantity=integer(input.quantity,'模拟数量',1,10_000);
   const due=integer(input.due,'截止时间',at+1);
   ensure(!store.get('SELECT 1 FROM orders WHERE id=?',id),'CONFLICT','工单号已登记');
-  store.change(`INSERT INTO orders(id,zone,product,quantity,purpose,due,opened_at,opened_by)
-                VALUES(?,?,?,?,?,?,?,?)`,id,zone,product,quantity,purpose,due,at,person.id);
-  event(store,person,at,'open-order',id,{zone,product,quantity,purpose});
+  store.change(`INSERT INTO orders(id,zone,product,quantity,purpose,risk,due,opened_at,opened_by)
+                VALUES(?,?,?,?,?,?,?,?,?)`,id,zone,product,quantity,purpose,risk,due,at,person.id);
+  event(store,person,at,'open-order',id,{zone,product,quantity,purpose,risk});
   return order(store,id);
 }
 

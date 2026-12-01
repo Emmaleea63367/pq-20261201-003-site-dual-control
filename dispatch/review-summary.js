@@ -1,6 +1,6 @@
 import { code, ensure, required, shape } from '../core/input.js';
 import { requireZone } from '../core/roles.js';
-import { checkPermit } from './permit.js';
+import { checkPermit, reviewHighRisk } from './permit.js';
 import { verifyReceipt } from './receipts.js';
 import { stationTrust } from '../terminal/profiles.js';
 
@@ -26,11 +26,13 @@ export function explainReconciliation(store,actor,at,input) {
     if (permit) result=receipt?.outcome??'unknown';
     const held=row.state==='held'&&at<row.expires;
     const followUp=row.state==='review'||row.state==='observed'||(row.state==='dispatched'&&row.expires<=at);
+    const site=work.risk==='high'&&permit?siteView(store,row,at):null;
     return {
       reservation:row.id,station:row.station,state:row.state,result,held,followUp,
       issuedAt:permit?.issued??null,expires:row.expires,revokedAt:row.revoked_at??null,
       occurredAt:receipt?.occurredAt??null,receivedAt:row.received_at??null,
       reviewedAt:row.reviewed_at??null,review:row.review_reason??null,reviewedBy:row.reviewed_by??null,
+      site,
     };
   });
   const active=attempts.find(row=>row.state!=='released'&&!(row.state==='held'&&row.expires<=at));
@@ -40,7 +42,16 @@ export function explainReconciliation(store,actor,at,input) {
     at>=work.due?'expired':active?'in-progress':work.confirmed_at===null?'unconfirmed':'unassigned';
   const mayReallocate=status==='unassigned';
   const unresolved=outcomes.filter(row=>row.followUp||row.result==='unknown'&&row.state==='dispatched');
-  return {id:work.id,zone:work.zone,status,mayReallocate,unresolved:unresolved.length,outcomes};
+  return {id:work.id,zone:work.zone,risk:work.risk,status,mayReallocate,unresolved:unresolved.length,outcomes};
+}
+
+function siteView(store,row,at) {
+  const evidence=reviewHighRisk(store,row,at);
+  return {
+    required:2,executionTime:evidence.executionTime,
+    independent:evidence.independent,reason:evidence.reason,
+    parties:evidence.parties,window:evidence.window??null,
+  };
 }
 
 export function zoneAssurance(store,actor,at,input) {

@@ -4,8 +4,9 @@ import { requireZone } from '../core/roles.js';
 import { getStation, latestObservation, publicTrust, stationTrust } from '../terminal/profiles.js';
 import { verifyObservation } from '../terminal/evidence.js';
 import { reservation, occupied } from '../dispatch/reservations.js';
-import { checkPermit } from '../dispatch/permit.js';
+import { checkPermit, reviewHighRisk } from '../dispatch/permit.js';
 import { verifyReceipt } from '../dispatch/receipts.js';
+import { checkPresence, readConfirmation } from '../dispatch/site-confirmation.js';
 import { verifyJournal } from './journal.js';
 
 export function stationReport(store,person,at,input) {
@@ -36,7 +37,8 @@ export function cases(store,person,at,input) {
   );
   const items=rows.slice(0,limit).map(row=>({
     ...row,
-    nextAction:row.outcome===null?'request-terminal-result':row.outcome==='unused'?'review-unused':'review-produced',
+    nextAction:row.outcome===null?'request-terminal-result':row.outcome==='unused'?'review-unused':
+      row.reviewed_at===null?'review-produced':'review-produced',
   }));
   return {items,next:rows.length>limit?items.at(-1).id:null};
 }
@@ -65,6 +67,31 @@ function observationCheck(store,row) {
     evidence.image===row.image&&evidence.sensedAt===row.sensed_at&&row.received_at>=row.sensed_at&&
     canonical(evidence.features)===row.features&&row.digest===checksum(signed),
   'INTEGRITY','观测索引与签名事实不符');
+}
+
+export function confirmationCheck(store,row) {
+  const value=readConfirmation(store,row);
+  const station=getStation(store,row.station);
+  const work=required(store.get('SELECT * FROM orders WHERE id=?',row.work),'工单');
+  const target=store.get('SELECT station,order_id FROM reservations WHERE id=?',row.reservation);
+  ensure(target&&target.station===row.station&&target.order_id===row.work,'INTEGRITY','现场确认指向另一办理');
+  ensure(station.zone===value.zone&&work.risk==='high','INTEGRITY','现场确认与工单风险不符');
+  if (value.duty==='consent') ensure(value.role==='inspector'&&value.operatorZone===station.zone,
+    'INTEGRITY','现场同意资格不符');
+  return value;
+}
+
+export function attendanceCheck(store,row) {
+  const presence=checkPresence(store.identity.public,JSON.parse(row.proof));
+  ensure(presence.reservation===row.reservation&&presence.work===row.work&&presence.station===row.station&&
+    presence.boot===row.boot&&presence.counter===row.counter&&presence.profile===row.profile&&
+    presence.revision===row.profile_revision,'INTEGRITY','现场在场证明索引不符');
+  const custody=presence.parties.custody.payload;
+  const consent=presence.parties.consent.payload;
+  ensure(custody.duty==='custody'&&consent.duty==='consent'&&custody.operator!==consent.operator,
+    'INTEGRITY','现场证明未覆盖两名独立人员');
+  ensure(custody.operator===row.operator,'INTEGRITY','现场证明与记录的值守经办不符');
+  return presence;
 }
 
 function reservationCheck(store,row) {
@@ -102,6 +129,13 @@ function reservationCheck(store,row) {
   } else {
     ensure(['observed','review'].includes(row.state),'INTEGRITY','未复核结果状态不符');
   }
+  if (work.risk==='high'&&receipt.reviewed_at!==null) {
+    const evidence=reviewHighRisk(store,row,receipt.reviewed_at);
+    ensure(evidence.independent,'INTEGRITY','高风险复核未依据执行时现场双人证据');
+    if (receipt.outcome==='produced') {
+      ensure(evidence.parties?.custody?.operator===r.operator,'INTEGRITY','执行经办不是现场值守确认人');
+    }
+  }
 }
 
 export function inspect(store,person,at,input) {
@@ -113,6 +147,10 @@ export function inspect(store,person,at,input) {
       check:observationCheck,id:row=>row.station+'/'+row.counter},
     {name:'reservations',rows:store.all('SELECT * FROM reservations ORDER BY id LIMIT ?',limit+1),
       check:reservationCheck,id:row=>row.id},
+    {name:'confirmations',rows:store.all('SELECT * FROM site_confirmations ORDER BY id LIMIT ?',limit+1),
+      check:confirmationCheck,id:row=>row.id},
+    {name:'attendance',rows:store.all('SELECT * FROM terminal_attendances ORDER BY reservation LIMIT ?',limit+1),
+      check:attendanceCheck,id:row=>row.reservation},
   ];
   const issues=[];
   const checked={};

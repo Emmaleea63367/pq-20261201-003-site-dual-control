@@ -1,5 +1,6 @@
 import { choice, code, ensure, required, shape } from './input.js';
 import { event } from '../assurance/journal.js';
+import { withdrawOperator } from '../dispatch/site-confirmation.js';
 
 export const roles=['security','dispatcher','inspector','auditor'];
 const regional=['dispatcher','inspector'];
@@ -12,6 +13,11 @@ export function actor(store,id,allowed=roles) {
 
 export function requireZone(person,zone) {
   ensure(person.zone===null||person.zone===zone,'DENIED','经办范围不包含该库区');
+}
+
+export function requireWorkZone(person,zone) {
+  ensure(person.zone===null||person.zone===zone||['security','auditor'].includes(person.role),
+    'DENIED','经办范围不包含该库区');
 }
 
 export function addOperator(store,person,at,input) {
@@ -33,6 +39,7 @@ export function disableOperator(store,person,at,input) {
   ensure(person.id!==other.id,'DENIED','不能自行停用');
   requireZone(person,other.zone);
   store.change('UPDATE operators SET disabled_at=? WHERE id=?',at,other.id);
-  event(store,person,at,'disable-operator',other.id,{role:other.role});
-  return {id:other.id,disabledAt:at};
+  const withdrawn=withdrawOperator(store,person,at,other,'operator-disabled');
+  event(store,person,at,'disable-operator',other.id,{role:other.role,...withdrawn});
+  return {id:other.id,disabledAt:at,...withdrawn};
 }

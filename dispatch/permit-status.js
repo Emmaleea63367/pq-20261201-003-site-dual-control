@@ -5,6 +5,7 @@ import { getStation,stationTrust } from '../terminal/profiles.js';
 import { order } from './orders.js';
 import { reservation } from './reservations.js';
 import { checkPermit } from './permit.js';
+import { findSitePair } from './site-confirmation.js';
 
 export function permitStatus(store,person,at,input) {
   shape(input,['reservation']);
@@ -33,10 +34,19 @@ export function permitStatus(store,person,at,input) {
     const confirm=required(store.get('SELECT disabled_at FROM operators WHERE id=?',work.confirmed_by),'复核人');
     if (confirm.disabled_at!==null) reasons.push('reviewer-disabled');
   } else reasons.push('requires-inspection');
+  let site=null;
+  if (work.risk==='high') {
+    const recorded=store.get('SELECT created_at FROM terminal_attendances WHERE reservation=?',row.id);
+    const pair=findSitePair(store,row,at);
+    if (!recorded&&!pair.ready) reasons.push(...pair.missing);
+    site={required:pair.required,ready:Boolean(recorded)||pair.ready,recorded:Boolean(recorded),
+      missing:recorded?[]:pair.missing,live:pair.live??{custody:[],consent:[]}};
+  }
   const receipt=store.get('SELECT outcome,reviewed_at FROM receipts WHERE reservation=?',row.id);
   return {
-    id:row.id,state:row.state,eligible:reasons.length===0,reasons:[...new Set(reasons)],
+    id:row.id,state:row.state,risk:work.risk,eligible:reasons.length===0,reasons:[...new Set(reasons)],
     permit:permit?{digest:permit.digest,issuedAt:permit.issued_at,expires:payload.expires,counter:payload.counter}:null,
+    site,
     resolution:receipt?{outcome:receipt.outcome,reviewedAt:receipt.reviewed_at}:null,
   };
 }

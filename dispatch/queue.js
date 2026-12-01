@@ -3,13 +3,18 @@ import { requireZone } from '../core/roles.js';
 import { stationTrust } from '../terminal/profiles.js';
 import { occupied } from './reservations.js';
 
-const phases=['closed','completed','await-inspection','needs-review','await-terminal','await-dispatch','expired','await-reservation'];
+const phases=['closed','completed','await-inspection','await-site-confirmation','needs-review','await-terminal',
+  'await-dispatch','expired','await-reservation'];
 
 function rowsForZone(store,zone,at,after,limit,phase) {
   return store.all(`
     WITH line AS (
-      SELECT o.id,o.zone,o.product,o.quantity,o.purpose,o.due,o.confirmed_at,o.closed_at,
+      SELECT o.id,o.zone,o.product,o.quantity,o.purpose,o.risk,o.due,o.confirmed_at,o.closed_at,
         r.id AS reservation,r.station,r.expires,r.reason,
+        (CASE WHEN o.risk='high' THEN (
+          SELECT COUNT(DISTINCT c.operator) FROM site_confirmations AS c
+          WHERE c.reservation=r.id AND c.released_at IS NULL AND c.window_start<=? AND c.window_end>?
+        ) ELSE 2 END) AS site_parties,
         CASE
           WHEN r.state='completed' THEN 'completed'
           WHEN r.state='observed' THEN 'needs-review'
@@ -18,6 +23,10 @@ function rowsForZone(store,zone,at,after,limit,phase) {
           WHEN r.state='dispatched' THEN 'await-terminal'
           WHEN o.closed_at IS NOT NULL THEN 'closed'
           WHEN o.due<=? THEN 'expired'
+          WHEN o.risk='high' AND r.state='held' AND (
+            SELECT COUNT(DISTINCT c.operator) FROM site_confirmations AS c
+            WHERE c.reservation=r.id AND c.released_at IS NULL AND c.window_start<=? AND c.window_end>?
+          )<2 THEN 'await-site-confirmation'
           WHEN o.confirmed_at IS NULL THEN 'await-inspection'
           WHEN r.state='held' AND r.expires>? THEN 'await-dispatch'
           ELSE 'await-reservation'
@@ -26,7 +35,7 @@ function rowsForZone(store,zone,at,after,limit,phase) {
       WHERE o.zone=? AND o.id>?
     )
     SELECT * FROM line WHERE (? IS NULL OR phase=?) ORDER BY id LIMIT ?
-  `,at,at,at,zone,after,phase,phase,limit+1);
+  `,at,at,at,at,at,at,at,zone,after,phase,phase,limit+1);
 }
 
 export function workQueue(store,actor,at,input) {

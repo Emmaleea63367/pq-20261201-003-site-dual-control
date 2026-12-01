@@ -4,7 +4,7 @@ import { requireZone } from '../core/roles.js';
 import { event } from '../assurance/journal.js';
 import { getStation } from '../terminal/profiles.js';
 import { reservation,transition } from './reservations.js';
-import { checkPermit,getPermit } from './permit.js';
+import { checkPermit,getPermit,reviewHighRisk } from './permit.js';
 import { order } from './orders.js';
 
 export const receiptDomain='reserve-station/receipt/v1';
@@ -12,13 +12,14 @@ export const receiptDomain='reserve-station/receipt/v1';
 export function verifyReceipt(key,signed) {
   shape(signed,['payload','signature']);
   const value=checkStamp(receiptDomain,signed,key);
-  shape(value,['station','reservation','permit','boot','counter','occurredAt','outcome','document']);
+  shape(value,['station','reservation','permit','boot','counter','occurredAt','outcome','document','operator']);
   code(value.station,'站点');
   code(value.reservation,'预约');
   digest(value.permit,'许可摘要');
   code(value.boot,'启动代');
   integer(value.counter,'取证序号',1);
   integer(value.occurredAt,'执行时间');
+  code(value.operator,'现场经办');
   choice(value.outcome,['produced','unused'],'终端结果');
   if (value.outcome==='produced') digest(value.document,'合成凭单摘要');
   else ensure(value.document===null,'INPUT','未用回执不能指向凭单');
@@ -57,8 +58,9 @@ export function recordReceipt(store,actor,at,signed) {
       'TIME','未用证明早于许可失效');
   }
   const late=stored.revoked_at!==null||at>=permit.expires;
-  store.change(`INSERT INTO receipts(reservation,station,station_counter,outcome,digest,signed,occurred_at,received_at)
-    VALUES (?,?,?,?,?,?,?,?)`,row.id,row.station,actual.counter,actual.outcome,digest,canonical(signed),actual.occurredAt,at);
+  store.change(`INSERT INTO receipts(reservation,station,station_counter,outcome,operator,digest,signed,occurred_at,received_at)
+    VALUES (?,?,?,?,?,?,?,?,?)`,row.id,row.station,actual.counter,actual.outcome,actual.operator,digest,
+  canonical(signed),actual.occurredAt,at);
   transition(store,actor,at,row,late||actual.outcome==='unused'?'review':'observed',
     late?'late-terminal-result':'terminal-result');
   event(store,actor,at,'record-receipt',row.id,{outcome:actual.outcome,digest,occurredAt:actual.occurredAt});
@@ -81,6 +83,11 @@ export function reconcileReceipt(store,person,at,input) {
   const permit=getPermit(store,row.id);
   if (receipt.outcome==='produced'&&permit.revoked_at!==null) {
     ensure(receipt.occurred_at<=permit.revoked_at,'CONFLICT','失效后生成的结果不能追认');
+  }
+  if (work.risk==='high'&&receipt.outcome==='produced') {
+    const result=reviewHighRisk(store,row,at);
+    ensure(result.independent,'REVIEW',
+      '无法由执行时现场证据证实高风险双人确认:'+(result.reason??'unknown'));
   }
   store.change('UPDATE receipts SET reviewed_by=?,review_reason=?,reviewed_at=? WHERE reservation=?',
     person.id,wanted,at,row.id);

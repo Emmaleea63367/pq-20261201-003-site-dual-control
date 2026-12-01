@@ -3,10 +3,16 @@ import { requireZone } from '../core/roles.js';
 import { event } from './journal.js';
 import { activeProfile, featureMatch, getStation, latestObservation } from '../terminal/profiles.js';
 import { revokeOne } from '../dispatch/lifecycle.js';
-
 const incidentReasons=['device-identity','unsafe-configuration','missing-evidence','operator-hold'];
 
+export function emitConfirmations(store,at,station) {
+  store.change('UPDATE site_confirmations SET released_at=? WHERE station=? AND released_at IS NULL',at,station);
+  store.change('UPDATE terminal_attendances SET retired_at=?,retired_counter=counter WHERE station=? AND retired_at IS NULL',
+    at,station);
+}
+
 export function revokeDispatches(store,actor,at,station,reason) {
+  emitConfirmations(store,at,station);
   const pending=store.all(
     "SELECT * FROM reservations WHERE station=? AND state IN ('held','dispatched','observed') ORDER BY id",
     station,
@@ -64,6 +70,7 @@ export function retireStation(store,actor,at,input) {
   requireZone(actor,station.zone);
   ensure(station.retired_at===null,'STATE','站点已退役');
   store.change('UPDATE stations SET retired_at=? WHERE id=?',at,station.id);
+  emitConfirmations(store,at,station.id);
   const affected=revokeDispatches(store,actor,at,station.id,'station-retired');
   event(store,actor,at,'retire-station',station.id,affected);
   return {station:station.id,...affected};
@@ -73,6 +80,7 @@ export function refreshAfterProfile(store,actor,at,profile) {
   const stations=store.all('SELECT id FROM stations WHERE profile=? AND retired_at IS NULL ORDER BY id',profile.id);
   const summary={cancelled:0,waiting:0};
   for (const station of stations) {
+    emitConfirmations(store,at,station.id);
     const affected=revokeDispatches(store,actor,at,station.id,'profile-changed');
     summary.cancelled+=affected.cancelled;
     summary.waiting+=affected.waiting;
@@ -88,6 +96,7 @@ export function refreshAfterObservation(store,actor,at,observation) {
   if (!previous) return observation;
   const changed=latest.boot!==previous.boot||latest.image!==previous.image||
     JSON.stringify(JSON.parse(latest.features).sort())!==JSON.stringify(JSON.parse(previous.features).sort());
+  emitConfirmations(store,at,observation.id);
   if (!changed) return observation;
   return {...observation,...revokeDispatches(store,actor,at,observation.id,'terminal-state-changed')};
 }

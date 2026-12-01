@@ -8,6 +8,7 @@ import { checkPermit } from '../dispatch/permit.js';
 import { journalPage } from './activity.js';
 import { documentFor } from '../dispatch/terminal-document.js';
 import { receiptDomain } from '../dispatch/receipts.js';
+import { checkPresence } from '../dispatch/site-confirmation.js';
 
 function privatePath(path,type) {
   const info=lstatSync(path);
@@ -28,6 +29,8 @@ CREATE TABLE effects (
   reservation TEXT PRIMARY KEY,
   work TEXT NOT NULL,
   outcome TEXT NOT NULL CHECK(outcome IN ('produced','unused')),
+  operator TEXT,
+  presence TEXT,
   result TEXT NOT NULL
 ) STRICT;
 CREATE UNIQUE INDEX work_once ON effects(work) WHERE outcome='produced';
@@ -115,20 +118,26 @@ export class Terminal {
     return journalPage(this.#db,this.identity,input);
   }
 
-  result(id) {
-    const row=this.#db.prepare('SELECT result FROM effects WHERE reservation=?').get(code(id,'预约'));
-    return row?JSON.parse(row.result):null;
+  presence(input={}) {
+    const row=this.#db.prepare('SELECT presence FROM effects WHERE reservation=?').get(code(input.reservation,'预约'));
+    return row?.presence?JSON.parse(row.presence):null;
   }
 
-  process(signed,at,{unused=false}={}) {
+  result(id) {
+    const row=this.#db.prepare('SELECT result,operator,presence FROM effects WHERE reservation=?').get(code(id,'预约'));
+    return row?{result:JSON.parse(row.result),operator:row.operator,presence:row.presence?JSON.parse(row.presence):null}:null;
+  }
+
+  process(signed,at,operator,{unused=false,presence=null}={}) {
     const permit=checkPermit(this.identity.trusted,signed);
     ensure(permit.desk===this.identity.desk&&permit.station===this.identity.station,'DENIED','许可属于另一调度台或终端');
     integer(at,'终端时间');
+    code(operator,'现场经办');
     return this.#transaction(()=>{
       const previous=this.result(permit.reservation);
       if (previous) {
-        ensure(previous.receipt.payload.permit===checksum(signed),'CONFLICT','原办理使用另一许可');
-        return previous;
+        ensure(previous.result.receipt.payload.permit===checksum(signed),'CONFLICT','原办理使用另一许可');
+        return previous.result;
       }
       const last=required(this.#latest(),'终端观测');
       if (!unused) {
@@ -143,15 +152,32 @@ export class Terminal {
           'CONFLICT','工单已在本终端生成凭单');
       }
       ensure(at>=last.sensed_at&&at>=permit.issued,'TIME','执行时点早于当前事实');
+      let site=null;
+      if (permit.risk==='high'&&!unused) {
+        ensure(presence,'DENIED','高风险办理缺少现场双人证明');
+        site=checkPresence(this.identity.trusted,presence);
+        ensure(site.reservation===permit.reservation&&site.station===permit.station&&
+          site.work===permit.work&&site.permit===checksum(signed),'DENIED','现场证明与本次许可不符');
+        ensure(site.boot===permit.boot&&site.counter===permit.counter&&site.profile===permit.profile&&
+          site.revision===permit.revision,'DENIED','现场证明与当前终端安排不符');
+        ensure(site.issued<=at&&at<site.expires,'DENIED','现场证明未覆盖执行时点');
+        const custody=site.parties.custody.payload;
+        const consent=site.parties.consent.payload;
+        ensure(custody.operator===operator,'DENIED','执行经办不是现场值守确认人');
+        ensure(custody.operator!==consent.operator&&custody.duty==='custody'&&consent.duty==='consent',
+          'DENIED','现场证明不是两名独立人员');
+      } else if (permit.risk!=='high') {
+        presence=null;
+      }
       const document=unused?null:documentFor(permit,at);
       const body={
         station:permit.station,reservation:permit.reservation,permit:checksum(signed),
-        boot:last.boot,counter:last.counter,occurredAt:at,
+        boot:last.boot,counter:last.counter,occurredAt:at,operator,
         outcome:unused?'unused':'produced',document:document?checksum(document):null,
       };
       const result={receipt:stamp(receiptDomain,body,this.identity.key),document};
-      this.#db.prepare('INSERT INTO effects VALUES(?,?,?,?)').run(permit.reservation,permit.work,
-        body.outcome,canonical(result));
+      this.#db.prepare('INSERT INTO effects VALUES(?,?,?,?,?,?)').run(permit.reservation,permit.work,
+        body.outcome,operator,presence?canonical(presence):null,canonical(result));
       return result;
     });
   }

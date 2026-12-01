@@ -8,9 +8,9 @@ import { verifyCompletion } from '../assurance/transfer-proof.js';
 
 import { verifySlice } from '../assurance/audit-slice.js';
 
-import { inspectTransferredResults,verifyTerminalArtifact } from '../dispatch/terminal-document.js';
+import { inspectTransferredResults,verifySitePresence,verifyTerminalArtifact } from '../dispatch/terminal-document.js';
 
-const top=['init-desk','init-terminal','observe-terminal','terminal-history','run-terminal','verify-completion','verify-audit-slice','verify-terminal-artifact','verify-results','desk','help'];
+const top=['init-desk','init-terminal','observe-terminal','terminal-history','terminal-presence','run-terminal','verify-completion','verify-audit-slice','verify-terminal-artifact','verify-site-presence','verify-results','desk','help'];
 const options=Object.fromEntries(
   ['root','terminal','actor','input','output','operation'].map(key=>[key,{type:'string'}]),
 );
@@ -39,15 +39,18 @@ function execute(positionals,values) {
   const body=values.input===undefined?{}:readInput(values.input);
   if (verb==='verify-terminal-artifact') return verifyTerminalArtifact(body);
   if (verb==='verify-results') return inspectTransferredResults(body);
+  if (verb==='verify-site-presence') return verifySitePresence(body);
   if (verb==='verify-audit-slice') return verifySlice(body);
   if (verb==='verify-completion') return verifyCompletion(body);
   const root=requireArg(values,'root');
   if (verb==='init-desk') return Desk.create(root,body);
   if (verb==='init-terminal') return Terminal.create(root,body);
-  if (verb==='observe-terminal'||verb==='terminal-history') {
+  if (verb==='observe-terminal'||verb==='terminal-history'||verb==='terminal-presence') {
     const terminal=new Terminal(root);
     try {
-      return verb==='terminal-history'?terminal.history(body):terminal.observe(currentSecond(),body);
+      if (verb==='terminal-history') return terminal.history(body);
+      if (verb==='terminal-presence') return {presence:terminal.presence(body)};
+      return terminal.observe(currentSecond(),body);
     } finally {
       terminal.close();
     }
